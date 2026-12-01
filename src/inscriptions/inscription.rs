@@ -167,11 +167,18 @@ impl Inscription {
 
     let compressed = compressor.into_inner();
 
-    let mut decompressor = brotli::Decompressor::new(compressed.as_slice(), compressed.len());
+    let decompressor = brotli::Decompressor::new(compressed.as_slice(), compressed.len());
 
     let mut decompressed = Vec::new();
 
-    decompressor.read_to_end(&mut decompressed)?;
+    // ORD-02 defense in depth: the round-trip output must equal `data`,
+    // which is already held in memory, so cap the read at one byte past
+    // its length instead of accumulating unboundedly. (Not remotely
+    // triggerable beyond the inscription-size limit; the cap keeps the
+    // invariant explicit.)
+    decompressor
+      .take(data.len() as u64 + 1)
+      .read_to_end(&mut decompressed)?;
 
     assert!(decompressed == data, "decompression roundtrip failed");
 

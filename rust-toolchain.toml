@@ -1,0 +1,10 @@
+# ORD-03: pin the Rust toolchain for reproducible builds.
+#
+# ord 0.29.1 declares rust-version 1.95.0 in Cargo.toml; this file pins the
+# same channel so every `cargo`/`rustc` invocation in this tree resolves to
+# it (rustup installs it on first use). Never build release artifacts with
+# an unpinned `stable` toolchain. See REPRODUCIBLE-BUILD.md.
+[toolchain]
+channel = "1.95.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

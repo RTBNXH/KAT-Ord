@@ -448,16 +448,15 @@ fn inscription_content() {
     response.headers().get("content-type").unwrap(),
     "text/plain;charset=utf-8"
   );
+  // ORD-01: /content/ now serves a single restrictive CSP (no
+  // 'unsafe-inline' / 'unsafe-eval', sandbox directive, no subresources).
   assert_eq!(
     response
       .headers()
       .get_all("content-security-policy")
       .into_iter()
       .collect::<Vec<&reqwest::header::HeaderValue>>(),
-    &[
-      "default-src 'self' 'unsafe-eval' 'unsafe-inline' data: blob:",
-      "default-src *:*/content/ *:*/blockheight *:*/blockhash *:*/blockhash/ *:*/blocktime *:*/r/ 'unsafe-eval' 'unsafe-inline' data: blob:",
-    ]
+    &["default-src 'none'; sandbox",]
   );
   assert_eq!(response.bytes().unwrap(), "FOO");
 }
