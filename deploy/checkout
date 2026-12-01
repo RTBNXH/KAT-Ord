@@ -1,11 +1,31 @@
 #!/usr/bin/env bash
 
+# ORD-03: deploy a pinned commit, never a floating branch tip.
+#
+# Usage: deploy/checkout <BRANCH> <REMOTE> <CHAIN> <DOMAIN> <COMMIT>
+#   BRANCH  branch name to point at the pinned commit (e.g. main)
+#   REMOTE  GitHub repo path, e.g. ordinals/ord
+#   CHAIN   ord chain (main, regtest, signet, test, testnet4)
+#   DOMAIN  public hostname for the instance
+#   COMMIT  full commit hash to deploy (required; see PINS.md / SBOM.md).
+#           A short hash or tag is resolved with `git rev-parse`, then the
+#           resolved full hash is what gets verified and deployed.
+#
+# After checkout, `git rev-parse HEAD` must equal the resolved commit;
+# otherwise the script aborts before deploy/setup runs.
+
 set -euxo pipefail
 
 BRANCH=$1
 REMOTE=$2
 CHAIN=$3
 DOMAIN=$4
+COMMIT=${5:-}
+
+if [[ -z "$COMMIT" ]]; then
+  echo "error: a pinned commit hash is required as argument 5 (see PINS.md / SBOM.md)" >&2
+  exit 1
+fi
 
 if [[ ! -d $REMOTE ]]; then
   mkdir -p $REMOTE
@@ -15,9 +35,16 @@ fi
 cd $REMOTE
 
 git fetch origin
-git checkout -B $BRANCH
-git reset --hard origin/$BRANCH
 
-COMMIT=$(git rev-parse --short HEAD)
+EXPECTED_COMMIT=$(git rev-parse "$COMMIT^{commit}")
 
-./deploy/setup $CHAIN $DOMAIN $BRANCH $COMMIT
+git checkout -B $BRANCH $EXPECTED_COMMIT
+
+ACTUAL_COMMIT=$(git rev-parse HEAD)
+
+if [[ "$ACTUAL_COMMIT" != "$EXPECTED_COMMIT" ]]; then
+  echo "error: checked out commit $ACTUAL_COMMIT, expected $EXPECTED_COMMIT" >&2
+  exit 1
+fi
+
+./deploy/setup $CHAIN $DOMAIN $BRANCH $ACTUAL_COMMIT

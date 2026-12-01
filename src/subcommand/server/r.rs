@@ -288,20 +288,36 @@ pub(super) fn content_response(
 ) -> ServerResult<Option<(HeaderMap, Vec<u8>)>> {
   let mut headers = HeaderMap::new();
 
+  // ORD-01: raw inscription content is untrusted and must not execute
+  // script in the explorer's origin. The previous policy allowed
+  // 'unsafe-inline' and 'unsafe-eval', so an HTML inscription fetched at
+  // /content/{id} ran its scripts same-origin as the explorer.
+  //
+  // The new policy blocks script execution outright with the `sandbox`
+  // directive (no tokens: no scripts, opaque origin, no same-origin
+  // access), and allows no subresources by default. When --csp-origin is
+  // set, non-script subresources may still load from that origin's
+  // content/API paths (the deployment's explicit isolation config), plus
+  // data:/blob: — but scripts stay blocked by `sandbox` in both cases.
+  // The separate registrable content domain from the audit is a deployment
+  // decision still pending (see ORD-REMEDIATION-NOTES.md); this CSP is
+  // the code-level isolation that holds until then.
+  //
+  // Behavior change, deliberate: HTML inscriptions served here (including
+  // Media::Iframe previews, which go through this function) render inert
+  // — no scripts, no external subresources without --csp-origin, and no
+  // top-level navigation from inside the document. The sandboxed iframe
+  // previews in templates/iframe.rs are unchanged.
   match &server_config.csp_origin {
     None => {
       headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'self' 'unsafe-eval' 'unsafe-inline' data: blob:"),
+        HeaderValue::from_static("default-src 'none'; sandbox"),
       );
-      headers.append(
-          header::CONTENT_SECURITY_POLICY,
-          HeaderValue::from_static("default-src *:*/content/ *:*/blockheight *:*/blockhash *:*/blockhash/ *:*/blocktime *:*/r/ 'unsafe-eval' 'unsafe-inline' data: blob:"),
-        );
     }
     Some(origin) => {
       let csp = format!(
-        "default-src {origin}/content/ {origin}/blockheight {origin}/blockhash {origin}/blockhash/ {origin}/blocktime {origin}/r/ 'unsafe-eval' 'unsafe-inline' data: blob:"
+        "default-src {origin}/content/ {origin}/blockheight {origin}/blockhash {origin}/blockhash/ {origin}/blocktime {origin}/r/ data: blob:; sandbox"
       );
       headers.insert(
         header::CONTENT_SECURITY_POLICY,
@@ -309,6 +325,13 @@ pub(super) fn content_response(
       );
     }
   }
+
+  // Prevent MIME sniffing: an inscription served as e.g. text/plain must
+  // not be reinterpreted as HTML by the browser.
+  headers.insert(
+    header::X_CONTENT_TYPE_OPTIONS,
+    HeaderValue::from_static("nosniff"),
+  );
 
   headers.insert(
     header::CACHE_CONTROL,
@@ -335,11 +358,40 @@ pub(super) fn content_response(
         return Ok(None);
       };
 
+      // ORD-02: bounded streaming decompression. The previous code did
+      // `read_to_end` into an unbounded Vec, so a small high-ratio
+      // ("zip bomb") payload could exhaust memory. The output is capped
+      // at the smaller of the compressed size times
+      // MAX_DECOMPRESSION_RATIO and MAX_DECOMPRESSED_CONTENT_SIZE; past
+      // the cap the request is rejected with 413 and nothing further is
+      // materialized.
+      let max = body
+        .len()
+        .saturating_mul(MAX_DECOMPRESSION_RATIO)
+        .min(MAX_DECOMPRESSED_CONTENT_SIZE);
+
+      let mut decompressor = brotli::Decompressor::new(body.as_slice(), BROTLI_BUFFER_SIZE);
+      let mut buffer = [0u8; BROTLI_BUFFER_SIZE];
       let mut decompressed = Vec::new();
 
-      brotli::Decompressor::new(body.as_slice(), BROTLI_BUFFER_SIZE)
-        .read_to_end(&mut decompressed)
-        .map_err(|err| ServerError::Internal(err.into()))?;
+      loop {
+        let n = decompressor
+          .read(&mut buffer)
+          .map_err(|err| ServerError::Internal(err.into()))?;
+
+        if n == 0 {
+          break;
+        }
+
+        if decompressed.len() + n > max {
+          return Err(ServerError::PayloadTooLarge(format!(
+            "decompressed inscription content exceeds limit of {max} bytes (compressed {} bytes)",
+            body.len()
+          )));
+        }
+
+        decompressed.extend_from_slice(&buffer[..n]);
+      }
 
       return Ok(Some((headers, decompressed)));
     } else {

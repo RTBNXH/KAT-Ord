@@ -152,6 +152,27 @@ type BlockHeader = bitcoin::block::Header;
 
 const BROTLI: &str = "br";
 const BROTLI_BUFFER_SIZE: usize = 4096;
+/// Maximum bytes the `--decompress` path in `server/r.rs` will produce
+/// (ORD-02). Bounds the output of a single decompression; a compressed
+/// inscription body is itself bounded by on-chain size limits, so the
+/// binding constraint for a high-ratio payload is the ratio cap below.
+/// 10 MB covers the legitimate compressed content ord itself tests with
+/// (350 KB of zeros) several times over; larger content is still served
+/// raw to clients that accept Brotli, so the cap only bites on the
+/// opt-in server-side decompression path.
+const MAX_DECOMPRESSED_CONTENT_SIZE: usize = 10_000_000;
+/// Maximum decompression ratio (decompressed bytes : compressed bytes) on
+/// the `--decompress` path (ORD-02). A payload whose expansion exceeds
+/// this is rejected with 413 instead of being materialized in memory.
+/// The value is deliberately high: Brotli represents long redundant runs
+/// in a near-constant number of bytes, so the ratio is unbounded in
+/// input size — measured 2026-11-30, 350,000 zero bytes compress to 14
+/// bytes (25,000:1) at the quality ord uses. 100,000:1 clears that
+/// legitimate upstream test payload (used by
+/// `server_can_decompress_brotli`) with ~4x margin while still rejecting
+/// tiny-input bombs (a 14-byte body may expand to at most 1.4 MB).
+/// Anything past either cap is rejected; see `server/r.rs`.
+const MAX_DECOMPRESSION_RATIO: usize = 100_000;
 const MAX_STANDARD_OP_RETURN_SIZE: usize = 83;
 const TARGET_POSTAGE: Amount = Amount::from_sat(10_000);
 

@@ -4810,9 +4810,12 @@ mod tests {
     .unwrap()
     .unwrap();
 
+    // ORD-01: raw inscription content must not execute script in the
+    // explorer's origin. No 'unsafe-inline' / 'unsafe-eval'; the `sandbox`
+    // directive (no tokens) blocks scripts and forces an opaque origin.
     assert_eq!(
       headers["content-security-policy"],
-      HeaderValue::from_static("default-src 'self' 'unsafe-eval' 'unsafe-inline' data: blob:")
+      HeaderValue::from_static("default-src 'none'; sandbox")
     );
   }
 
@@ -4837,9 +4840,155 @@ mod tests {
     assert_eq!(
       headers["content-security-policy"],
       HeaderValue::from_static(
-        "default-src https://ordinals.com/content/ https://ordinals.com/blockheight https://ordinals.com/blockhash https://ordinals.com/blockhash/ https://ordinals.com/blocktime https://ordinals.com/r/ 'unsafe-eval' 'unsafe-inline' data: blob:"
+        "default-src https://ordinals.com/content/ https://ordinals.com/blockheight https://ordinals.com/blockhash https://ordinals.com/blockhash/ https://ordinals.com/blocktime https://ordinals.com/r/ data: blob:; sandbox"
       )
     );
+  }
+
+  #[test]
+  fn content_security_policy_never_allows_inline_scripts_or_eval() {
+    for server_config in [
+      ServerConfig::default(),
+      ServerConfig {
+        csp_origin: Some("https://ordinals.com".into()),
+        ..default()
+      },
+    ] {
+      let (headers, _) = r::content_response(
+        Inscription {
+          content_type: Some("text/html".as_bytes().to_vec()),
+          body: Some(b"<script>alert(1)</script>".to_vec()),
+          ..default()
+        },
+        AcceptEncoding::default(),
+        &server_config,
+        true,
+      )
+      .unwrap()
+      .unwrap();
+
+      let csp = headers["content-security-policy"].to_str().unwrap();
+
+      assert!(
+        !csp.contains("'unsafe-inline'"),
+        "content CSP must not allow 'unsafe-inline': {csp}"
+      );
+      assert!(
+        !csp.contains("'unsafe-eval'"),
+        "content CSP must not allow 'unsafe-eval': {csp}"
+      );
+      assert!(
+        csp.contains("sandbox"),
+        "content CSP must carry a sandbox directive: {csp}"
+      );
+    }
+  }
+
+  #[test]
+  fn content_response_has_nosniff() {
+    let (headers, _) = r::content_response(
+      Inscription {
+        content_type: Some("text/plain".as_bytes().to_vec()),
+        body: Some(vec![1, 2, 3]),
+        ..default()
+      },
+      AcceptEncoding::default(),
+      &ServerConfig::default(),
+      true,
+    )
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(
+      headers["x-content-type-options"],
+      HeaderValue::from_static("nosniff")
+    );
+  }
+
+  fn brotli_compress(data: &[u8]) -> Vec<u8> {
+    use {
+      brotli::enc::{
+        BrotliEncoderParams, backward_references::BrotliEncoderMode, writer::CompressorWriter,
+      },
+      std::io::Write,
+    };
+
+    let mut compressor = CompressorWriter::with_params(
+      Vec::new(),
+      data.len(),
+      &BrotliEncoderParams {
+        lgblock: 24,
+        lgwin: 24,
+        mode: BrotliEncoderMode::BROTLI_MODE_GENERIC,
+        quality: 11,
+        size_hint: data.len(),
+        ..default()
+      },
+    );
+
+    compressor.write_all(data).unwrap();
+
+    compressor.into_inner()
+  }
+
+  #[test]
+  fn decompress_brotli_content_within_limits() {
+    let plaintext = "hello kat ".repeat(100).into_bytes();
+    let compressed = brotli_compress(&plaintext);
+
+    let (_, body) = r::content_response(
+      Inscription {
+        content_type: Some("text/plain".as_bytes().to_vec()),
+        content_encoding: Some(BROTLI.as_bytes().to_vec()),
+        body: Some(compressed),
+        ..default()
+      },
+      AcceptEncoding::default(),
+      &ServerConfig {
+        decompress: true,
+        ..default()
+      },
+      true,
+    )
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(body, plaintext);
+  }
+
+  #[test]
+  fn decompress_brotli_bomb_rejected() {
+    // 10 MB of zeros compresses to a few KB: a high-ratio payload that
+    // must be rejected with 413, not materialized in memory (ORD-02).
+    let plaintext = vec![0u8; 10_000_000];
+    let compressed = brotli_compress(&plaintext);
+
+    assert!(
+      compressed.len() * MAX_DECOMPRESSION_RATIO < plaintext.len(),
+      "test payload is not actually a bomb: compressed {} bytes, plaintext {} bytes",
+      compressed.len(),
+      plaintext.len()
+    );
+
+    let err = r::content_response(
+      Inscription {
+        content_type: Some("text/plain".as_bytes().to_vec()),
+        content_encoding: Some(BROTLI.as_bytes().to_vec()),
+        body: Some(compressed),
+        ..default()
+      },
+      AcceptEncoding::default(),
+      &ServerConfig {
+        decompress: true,
+        ..default()
+      },
+      true,
+    )
+    .unwrap_err();
+
+    assert!(matches!(&err, ServerError::PayloadTooLarge(_)));
+
+    assert_eq!(err.into_response().status(), StatusCode::PAYLOAD_TOO_LARGE);
   }
 
   #[test]
@@ -5110,7 +5259,7 @@ mod tests {
     server.assert_response_csp(
       format!("/preview/{}", InscriptionId { txid, index: 0 }),
       StatusCode::OK,
-      "default-src 'self' 'unsafe-eval' 'unsafe-inline' data: blob:",
+      "default-src 'none'; sandbox",
       "hello",
     );
   }

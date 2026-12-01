@@ -9,6 +9,9 @@ pub(super) enum ServerError {
     content_encoding: HeaderValue,
   },
   NotFound(String),
+  /// ORD-02: the `--decompress` path refused a payload whose decompressed
+  /// size would exceed the enforced limit. Maps to 413 Payload Too Large.
+  PayloadTooLarge(String),
 }
 
 pub(super) type ServerResult<T = Response> = Result<T, ServerError>;
@@ -50,6 +53,7 @@ impl IntoResponse for ServerError {
         message,
       )
         .into_response(),
+      Self::PayloadTooLarge(message) => (StatusCode::PAYLOAD_TOO_LARGE, message).into_response(),
     }
   }
 }

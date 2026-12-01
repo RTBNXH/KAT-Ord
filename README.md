@@ -6,6 +6,7 @@ License: CC0 1.0 Universal (ord's own license, kept as-is).
 
 ## Latest — newest first
 
+- **2026-12-01 — Security fixes merged to main:** ORD-01..05 — restrictive /content/ CSP + nosniff, bounded Brotli decompression (10 MB cap, 413 on overflow), supply-chain pins (install.sh requires --tag + --sha256, bitcoind 29.0 SHA256SUMS-verified, Rust 1.95.0, --locked, digest-pinned Dockerfile, unprivileged `ord` user), deployment port 8080 closed. Full library tests 787 passed, 0 failed. Private regtest only; no third-party audit yet — release still NO-GO.
 - **2026-11-30 — Step 3 done:** ord 0.29.1 forked for KAT (10 files), RTBNXH•GENESIS seeded and readable, KILLAH•AUDIO•TOOLS etched (id 127:1), inscription created and byte-identical on read-back. Private regtest only; KAT mainnet (`kat1`) ord support is a later step.
 
 ---

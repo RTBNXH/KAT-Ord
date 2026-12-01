@@ -32,7 +32,10 @@ apt-get remove --yes --auto-remove
 ufw default allow outgoing
 ufw default deny incoming
 
-ufw allow 8080
+# ORD-05: no `ufw allow 8080` here. The deployed ord service binds 80/443
+# only (see deploy/ord.service: --http --https, no --http-port), and the
+# health check below polls https://$DOMAIN/status (443). Nothing in this
+# deployment listens on 8080, so the port stays closed.
 ufw allow http
 ufw allow https
 ufw allow ssh
@@ -91,14 +94,33 @@ systemctl restart sshd
 
 ufw --force enable
 
-version=30.0
+# ORD-03: Bitcoin Core version is pinned to the fork's base, v29.0
+# (see PINS.md). The tarball is verified before extraction, twice:
+#  (1) against Bitcoin Core's published SHA256SUMS for this release, and
+#  (2) against the pinned hash recorded in SBOM.md (measured 2026-11-30).
+# A stronger check — GPG-verifying SHA256SUMS.asc against the Bitcoin Core
+# release signing keys — is documented in REPRODUCIBLE-BUILD.md; the
+# SHA256SUMS file itself is fetched over HTTPS from bitcoincore.org.
+version=29.0
+BITCOIN_SHA256=a681e4f6ce524c338a105f214613605bac6c33d58c31dc5135bbc02bc458bb6c
+BITCOIN_TARBALL=bitcoin-$version-x86_64-linux-gnu.tar.gz
 if ! bitcoind --version | grep $version; then
   wget \
-    -O bitcoin.tar.gz \
-    https://bitcoincore.org/bin/bitcoin-core-$version/bitcoin-$version-x86_64-linux-gnu.tar.gz
+    -O $BITCOIN_TARBALL \
+    https://bitcoincore.org/bin/bitcoin-core-$version/$BITCOIN_TARBALL
+
+  wget \
+    -O SHA256SUMS \
+    https://bitcoincore.org/bin/bitcoin-core-$version/SHA256SUMS
+
+  echo "Verifying $BITCOIN_TARBALL against Bitcoin Core's published SHA256SUMS…"
+  grep "$BITCOIN_TARBALL" SHA256SUMS | sha256sum -c -
+
+  echo "Cross-checking $BITCOIN_TARBALL against the pinned hash in SBOM.md…"
+  echo "$BITCOIN_SHA256  $BITCOIN_TARBALL" | sha256sum -c -
 
   tar \
-    -xzvf bitcoin.tar.gz \
+    -xzvf $BITCOIN_TARBALL \
     -C /usr/local/bin \
     --strip-components 2 \
     bitcoin-$version/bin/{bitcoin-cli,bitcoind}
@@ -114,9 +136,15 @@ fi
 
 source ~/.cargo/env
 
-rustup update stable
+# ORD-03: pin the Rust toolchain. ord 0.29.1 declares rust-version 1.95.0
+# (Cargo.toml) and rust-toolchain.toml in the repo root pins the same
+# channel, so cargo/rustc resolve to it automatically. Never
+# `rustup update stable` here: an unpinned toolchain is a supply-chain
+# variable. Install the pinned toolchain explicitly so a fresh host fails
+# loudly instead of silently building with whatever is newest.
+rustup toolchain install 1.95.0
 
-cargo build --release
+cargo build --locked --release
 install --backup target/release/ord /usr/local/bin/ord
 
 id --user bitcoin || useradd --system bitcoin
