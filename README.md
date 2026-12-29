@@ -1,5 +1,8 @@
 # ord for KAT (Killah•Audio•Tools)
 
+> **Status — 2026-12-29:** KAT testnet is live; check current height/peers at https://gateway.8ie8ieengine.xyz/api/status and explore at https://8ie8ieengine.xyz. Testnet KAT has no value. KAT mainnet is NOT live and remains NO-GO until independent review. CPU-only RandomX; AuxPoW inert; 12.375 KAT/block; 150-second target. Build functional technology that lasts.
+
+
 Fork of [ord](https://github.com/ordinals/ord) 0.29.1 for the KAT chain — DeWayn's own Bitcoin fork. Upstream docs below are ord's own; the KAT changes are in the chain repo's `build/STEP3-NOTES.md`.
 
 License: CC0 1.0 Universal (ord's own license, kept as-is).
