@@ -141,3 +141,16 @@ protocol encoding and API field names are unchanged (see §7).
   this section is the in-repo milestone ledger record.
 - Receipt documents: this file (`KATRUNES.md`) plus `KATOSHI.md` where
   present in the repository family.
+
+## 9. Rare KATs
+
+- **Rare KATs** is the display name (formerly "Rare Satoshis" in KAT
+  surfaces). The display unit is **Katoshi**; fee rates **Katoshi/vB**.
+  Bitcoin rare-sat surfaces keep sat terminology.
+- Compatibility: existing API routes/aliases containing `rare-sats` are
+  kept unchanged, as are JSON field names. The rename is display-only and
+  breaks no client.
+- Milestone: **2026-12-29 — Rare KATs naming locked** alongside
+  KATRUNES/Katordinals/Katoshi (Ivan decision, this paper trail).
+- Rare KAT UTXOs are protected UTXOs under §4: never spent as plain KAT
+  or change; they move only via an explicit asset-transfer action.
